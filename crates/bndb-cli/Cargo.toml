@@ -1,0 +1,16 @@
+[package]
+name = "bndb-cli"
+description = "Command line tool for inspecting Binary Ninja .bndb databases"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "bndb"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+serde_json.workspace = true
+bndb-rs = { path = "../bndb-rs" }
+clap = { version = "4", features = ["derive"] }
