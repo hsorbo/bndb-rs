@@ -9,4 +9,4 @@ license.workspace = true
 anyhow.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-rusqlite = { version = "0.32", features = ["bundled", "blob"] }
+rusqlite = { version = "0.32", features = ["bundled", "blob", "serialize"] }

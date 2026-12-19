@@ -122,6 +122,31 @@ impl Bndb {
         Ok(Self { conn })
     }
 
+    /// Open a self-contained database image from memory, read-only.
+    ///
+    /// Use a closed snapshot with no pending SQLite journal or WAL. This copies
+    /// the bytes into SQLite-owned memory, so callers can release the original
+    /// buffer immediately. For large local databases prefer [Self::open].
+    pub fn from_bytes(bytes: &[u8]) -> Result<Self> {
+        use rusqlite::{ffi, serialize::OwnedData, DatabaseName};
+        use std::ptr::NonNull;
+
+        let mut conn = Connection::open_in_memory()?;
+        // SAFETY: SQLite must free the deserialized image with sqlite3_free.
+        // Allocate the full length with its matching allocator, initialize all
+        // bytes from a disjoint live slice, then transfer ownership exactly once.
+        let image = unsafe {
+            let ptr = NonNull::new(ffi::sqlite3_malloc64(bytes.len() as u64).cast::<u8>())
+                .context("allocating SQLite database image")?;
+            std::ptr::copy_nonoverlapping(bytes.as_ptr(), ptr.as_ptr(), bytes.len());
+            OwnedData::from_raw_nonnull(ptr, bytes.len())
+        };
+        conn.deserialize(DatabaseName::Main, image, true)?;
+        // Deserialization defers decoding until the first database read.
+        conn.query_row("SELECT count(*) FROM sqlite_schema", [], |_| Ok(()))?;
+        Ok(Self { conn })
+    }
+
     pub fn global(&self, name: &str) -> Result<Option<Vec<u8>>> {
         let blob: Option<Vec<u8>> = self
             .conn
@@ -542,6 +567,22 @@ fn from_json_bytes<T: serde::de::DeserializeOwned>(raw: &[u8]) -> serde_json::Re
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn image_is_read_only_and_owns_its_bytes() -> Result<()> {
+        let db = {
+            let src = Connection::open_in_memory()?;
+            src.execute("CREATE TABLE global (name TEXT, value BLOB)", [])?;
+            src.execute("INSERT INTO global VALUES ('current', ?1)", [value::encode_raw(b"22")])?;
+            let image = src.serialize(rusqlite::DatabaseName::Main)?;
+            Bndb::from_bytes(&image)?
+        };
+        assert_eq!(db.current_snapshot()?, 22);
+        assert!(db.conn.execute("DELETE FROM global", []).is_err());
+        assert!(Bndb::from_bytes(b"invalid").is_err());
+        assert!(Bndb::from_bytes(&[]).is_err());
+        Ok(())
+    }
 
     fn sym(addr: u64, full: &str, auto: bool) -> Symbol {
         Symbol {
